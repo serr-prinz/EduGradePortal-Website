@@ -1917,6 +1917,13 @@
       }
     }
 
+    function isAdminSheetUser(user) {
+      if (!user) return false;
+      const role = String(user.role || '').trim().toLowerCase();
+      if (!role || role.includes('student') || role.includes('teacher') || role.includes('adviser')) return false;
+      return role.includes('admin') || (!String(user.gradeLevel || '').trim() && !String(user.sectionName || '').trim());
+    }
+
     function buildAllUsersSheetPayload() {
       const records = [];
       (portalState.admins || []).forEach((adm) => {
@@ -1924,7 +1931,8 @@
         records.push({
           userId: String(adm.adminId).trim(),
           password: String(adm.password).trim(),
-          role: adm.adminRole || 'Administrator',
+          role: 'Administrator',
+          adminRole: adm.adminRole || 'Administrator',
           name: adm.name || adm.adminId,
           sex: '',
           subject: '',
@@ -2728,9 +2736,16 @@
       if (!userId || !password) return;
 
       if (pendingSignInRole === 'admin') {
-        const matchedAdmin = portalState.admins.find(
+        let matchedAdmin = portalState.admins.find(
           (a) => a && String(a.adminId || '').trim() === userId && String(a.password || '').trim() === password
         );
+        if (!matchedAdmin) {
+          if (submitBtn) submitBtn.textContent = 'Checking Account...';
+          await hydrateAccountsFromGoogleSheet();
+          matchedAdmin = portalState.admins.find(
+            (a) => a && String(a.adminId || '').trim() === userId && String(a.password || '').trim() === password
+          );
+        }
         if (matchedAdmin) {
           persistActiveSession({
             role: 'admin',
@@ -2793,17 +2808,33 @@
       if (submitBtn) submitBtn.textContent = 'Signing In...';
       const sheetVerify = await verifyCredentialsViaGoogleSheet(userId, password, pendingSignInRole);
       if (sheetVerify && sheetVerify.status === 'success') {
-        const sheetRole = String(sheetVerify.role || pendingSignInRole).toLowerCase();
-        if (sheetRole.includes('admin')) {
-          let adm = portalState.admins.find((a) => a.adminId === sheetVerify.userId);
+        const verifiedUser = { ...sheetVerify, role: sheetVerify.role || pendingSignInRole };
+        const sheetRole = String(verifiedUser.role).trim().toLowerCase();
+        const verifiedAdmin = pendingSignInRole === 'admin' && isAdminSheetUser(verifiedUser);
+        const verifiedTeacher =
+          (pendingSignInRole === 'teacher' || pendingSignInRole === 'adviser') &&
+          (sheetRole.includes('teacher') || sheetRole.includes('adviser'));
+        const verifiedStudent = pendingSignInRole === 'student' && sheetRole.includes('student');
+        if (!verifiedAdmin && !verifiedTeacher && !verifiedStudent) {
+          if (submitBtn) submitBtn.textContent = 'Sign In';
+          if (errEl) {
+            errEl.textContent = 'Invalid ID or Password for this portal.';
+            errEl.classList.remove('hidden');
+          }
+          return;
+        }
+
+        if (verifiedAdmin) {
+          const verifiedUserId = String(sheetVerify.userId || userId).trim();
+          let adm = portalState.admins.find((a) => String(a.adminId || '').trim() === verifiedUserId);
           if (!adm) {
             adm = {
               docId: generateDocId('adm'),
-              adminId: sheetVerify.userId,
+              adminId: verifiedUserId,
               password,
-              name: sheetVerify.name || sheetVerify.userId,
-              adminRole: sheetVerify.role || 'Administrator',
-              isMainAdmin: sheetVerify.userId === MAIN_ADMIN_ID
+              name: sheetVerify.name || verifiedUserId,
+              adminRole: sheetVerify.adminRole || (sheetRole.includes('admin') ? 'Administrator' : sheetVerify.role),
+              isMainAdmin: verifiedUserId === MAIN_ADMIN_ID
             };
             portalState.admins.push(adm);
             saveState(false);
@@ -2816,7 +2847,7 @@
             roleLabel: adm.adminRole,
             isMainAdmin: Boolean(adm.isMainAdmin)
           });
-        } else if (sheetRole.includes('adviser') || sheetRole.includes('teacher')) {
+        } else if (verifiedTeacher) {
           let tch = portalState.teachers.find((t) => (t.currentId || t.defaultId) === sheetVerify.userId);
           const subjectsList = normalizeTeacherSubjectsList(sheetVerify.subject, '');
           const secKey = makeSectionKey(sheetVerify.gradeLevel, sheetVerify.sectionName);
@@ -2848,7 +2879,7 @@
             name: tch.name,
             roleLabel: pendingSignInRole === 'adviser' ? 'Adviser' : 'Subject Teacher'
           });
-        } else if (sheetRole.includes('student')) {
+        } else if (verifiedStudent) {
           let stu = portalState.students.find((s) => s.studentId === sheetVerify.userId);
           const gLevel = sheetVerify.gradeLevel || 'Grade 7';
           const sName = sheetVerify.sectionName || 'General';
@@ -2907,19 +2938,29 @@
         const gLevel = String(u.gradeLevel || '').trim();
         const sName = String(u.sectionName || '').trim();
 
-        if (roleStr.includes('admin')) {
+        if (isAdminSheetUser(u)) {
+          const adminRoleLabel = String(u.adminRole || (!roleStr.includes('admin') ? u.role : '') || '').trim();
           const existingAdmin = portalState.admins.find((a) => a && String(a.adminId || '').trim() === uid);
           if (existingAdmin) {
-            if (pass && !existingAdmin.isMainAdmin) existingAdmin.password = pass;
-            if (fullName && !existingAdmin.isMainAdmin) existingAdmin.name = fullName;
-            if (u.role && !existingAdmin.isMainAdmin) existingAdmin.adminRole = u.role;
+            if (pass && !existingAdmin.isMainAdmin && existingAdmin.password !== pass) {
+              existingAdmin.password = pass;
+              changed = true;
+            }
+            if (fullName && !existingAdmin.isMainAdmin && existingAdmin.name !== fullName) {
+              existingAdmin.name = fullName;
+              changed = true;
+            }
+            if (adminRoleLabel && !existingAdmin.isMainAdmin && existingAdmin.adminRole !== adminRoleLabel) {
+              existingAdmin.adminRole = adminRoleLabel;
+              changed = true;
+            }
           } else if (pass) {
             portalState.admins.push({
               docId: generateDocId('adm'),
               adminId: uid,
               password: pass,
               name: fullName,
-              adminRole: u.role || 'Administrator',
+              adminRole: adminRoleLabel || 'Administrator',
               isMainAdmin: uid === MAIN_ADMIN_ID
             });
             changed = true;
