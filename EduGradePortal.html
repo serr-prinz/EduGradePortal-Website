@@ -865,6 +865,20 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <label for="adm-teacher-filter-grade" class="text-xs font-bold text-theme-secondary">Select grade:</label>
+            <select id="adm-teacher-filter-grade" class="portal-input rounded-xl px-3 py-2 text-xs font-bold" aria-label="Select grade level to display">
+              <option value="ALL">All Grade Levels</option>
+              <option value="Grade 7">Grade 7</option>
+              <option value="Grade 8">Grade 8</option>
+              <option value="Grade 9">Grade 9</option>
+              <option value="Grade 10">Grade 10</option>
+              <option value="Grade 11">Grade 11</option>
+              <option value="Grade 12">Grade 12</option>
+            </select>
+            <button type="button" onclick="handleAdminTeacherGradeChange(document.getElementById('adm-teacher-filter-grade').value)" class="portal-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold">
+              <i data-lucide="filter" class="w-3.5 h-3.5"></i>
+              <span>Show Grade</span>
+            </button>
             <button type="button" onclick="openAdminAddTeacherSheetModal()" class="portal-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold">
               <i data-lucide="table" class="w-3.5 h-3.5"></i>
               <span>Add Teachers (Paste Grid)</span>
@@ -2295,6 +2309,7 @@
 
     let adminFilterGrade = 'ALL';
     let adminFilterSection = 'ALL';
+    let adminTeacherFilterGrade = 'ALL';
     let adminRoleSheetRows = [];
     let adminTeacherSheetRows = [];
     let adminTeacherSheetActivePos = { row: 0, col: 0 };
@@ -5274,9 +5289,17 @@
       const tbody = document.getElementById('adm-teachers-tbody');
       tbody.innerHTML = '';
 
-      const sortedTeachers = sortByNameAZ(portalState.teachers);
+      const filteredTeachers = portalState.teachers.filter((tch) => {
+        if (adminTeacherFilterGrade === 'ALL') return true;
+        const advisoryGrade = parseSectionKey(tch.advisorySectionKey).gradeLevel;
+        return advisoryGrade === adminTeacherFilterGrade || getTeacherAssignedGrades(tch.docId).includes(adminTeacherFilterGrade);
+      });
+      const sortedTeachers = sortByNameAZ(filteredTeachers);
       if (sortedTeachers.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-8 px-6 text-center text-theme-muted">No teachers or advisers added yet. Click "Add Teachers (Paste Grid)" to begin.</td></tr>`;
+        const message = adminTeacherFilterGrade === 'ALL'
+          ? 'No teachers or advisers added yet. Click "Add Teachers (Paste Grid)" to begin.'
+          : `No teachers or advisers assigned to ${escapeHtml(adminTeacherFilterGrade)}.`;
+        tbody.innerHTML = `<tr><td colspan="9" class="py-8 px-6 text-center text-theme-muted">${message}</td></tr>`;
         return;
       }
 
@@ -6179,6 +6202,11 @@
       adminFilterGrade = val;
       populateAdminSectionFilterDropdown();
       renderAdminStudentsTable();
+    };
+
+    window.handleAdminTeacherGradeChange = (val) => {
+      adminTeacherFilterGrade = GRADE_LEVELS.includes(val) ? val : 'ALL';
+      renderAdminTeachersTable();
     };
 
     window.handleAdminFilterSectionChange = (val) => {
